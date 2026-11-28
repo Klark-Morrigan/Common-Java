@@ -418,8 +418,9 @@ ext.failOnUnreadableClasses = { List unreadableClasses ->
         return
     }
 
+    // A sorted copy: the list is the caller's.
     def namedClasses = unreadableClasses
-        .sort()
+        .sort(false)
         .take(UNREADABLE_CLASSES_NAMED)
 
     def unnamedCount = unreadableClasses.size() - namedClasses.size()

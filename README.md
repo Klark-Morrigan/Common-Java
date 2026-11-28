@@ -63,6 +63,7 @@ It is the generic tier that downstream projects build on.
 - `.githooks/pre-commit` - this repo's commit hook.
 - `scripts/` - local runners: shims to Common-Automation's engines,
   and `run-ci-gradle.sh`, the Gradle engine consumer repos call.
+- `docs/work/planned/` - plans for changes to this repo, one file each.
 
 ## Gradle conventions
 
