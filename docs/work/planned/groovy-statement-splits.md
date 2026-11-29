@@ -8,6 +8,14 @@
   - [The trial](#the-trial)
   - [Which rules](#which-rules)
   - [Every repository's CI](#every-repositorys-ci)
+- [Design](#design)
+  - [Where it lives](#where-it-lives)
+  - [What it reads](#what-it-reads)
+  - [The value-only statement rule](#the-value-only-statement-rule)
+  - [Findings and failure](#findings-and-failure)
+  - [Allowances](#allowances)
+  - [The CI step](#the-ci-step)
+  - [Invariants](#invariants)
 
 ## Problem
 
@@ -115,3 +123,97 @@ so a local build fails where CI would.
 runs the gate as a step of its own before the build and tests,
 so a split statement fails as a named check rather than inside the test run.
 A caller whose build does not apply the conventions turns the step off with an input.
+
+## Design
+
+### Where it lives
+
+| Path | Holds |
+| --- | --- |
+| `gradle/codenarc/gradle-script-rules.groovy` | The ruleset: the rules [Which rules](#which-rules) keeps, and the value-only statement rule |
+| `gradle/codenarc/rules/ValueOnlyStatementRule.groovy` | The rule script, loaded by CodeNarc from the ruleset by path |
+| `gradle/tasks/lint/scripts/enforce-gradle-script-rules.gradle` | The gate: registers `enforceGradleScriptRules` |
+| `ci-smoke/src/test-gradle/tasks/lint/scripts/enforce-gradle-script-rules/` | Its TestKit suite and `.groovy.txt` fixtures |
+
+The gate finds the ruleset relative to its own script, as `java-conventions.gradle` finds `checkstyle.xml`,
+so it holds for every consumer checked out beside Common-Java.
+The CodeNarc version is a named constant in the gate:
+a release built for Groovy 4, the Groovy Gradle 9 runs.
+
+### What it reads
+
+Every authored `.gradle` file of the project, read through `createAuthoredFileTree`:
+the root build and settings scripts, `gradle/**`, and any other the project keeps,
+less the directories `authoredScanExcludedDirectoryNames` names, `build` and `.gradle` among them.
+Kotlin build scripts (`.gradle.kts`) are out of scope: CodeNarc reads Groovy only.
+
+A consumer needs no declaration: every Gradle repository writes its scripts by hand.
+
+### The value-only statement rule
+
+`ValueOnlyStatement`, priority 2.
+It flags an expression statement whose whole expression is one of:
+
+| Expression | Groovy's node |
+| --- | --- |
+| A literal: a number, string or boolean | `ConstantExpression` |
+| A string with `${...}` in it | `GStringExpression` |
+| A signed value: `+ x`, `- x` | `UnaryPlusExpression`, `UnaryMinusExpression` |
+| A bare name | `VariableExpression` |
+
+anywhere in a block but the block's last statement, which a closure returns.
+A signed number literal reaches the rule as a constant, since Groovy folds the sign into it.
+
+Its message: "A statement that is only a value does nothing: the line above may have ended the expression this line continues."
+
+### Findings and failure
+
+The CodeNarc task writes its XML report and never fails by itself.
+The gate reads the report and fails through `failOnViolations`, as every other gate does,
+one finding per line under the heading `Gradle script rules broken`:
+
+```text
+gradle/tasks/lint/class-file-scan.gradle:421: AssignCollectionSort - sort() mutates the original list, but the return value is being assigned
+```
+
+The path is relative to the project directory.
+Any finding of any priority fails the build.
+
+### Allowances
+
+A rule a consumer cannot meet in one file is allowed there in its build, with its reason,
+never with CodeNarc's inline `// codenarc-disable` comments,
+since an allowance is a line a reviewer reads in the diff:
+
+```groovy
+enforceGradleScriptRules {
+    allowRule rule: 'UnusedVariable', inFile: 'gradle/release.gradle', reason: 'read by the release workflow by name'
+}
+```
+
+`inFile` is a project-relative glob.
+`allowRule` refuses a key it does not take, and a rule the ruleset does not hold.
+An allowance that matched no finding fails the build under its own heading, `Allowances that exempt nothing`,
+as `enforceFinalClasses`' stale allowances do.
+
+### The CI step
+
+[_ci-gradle.yml](../../../.github/workflows/_ci-gradle.yml) gains:
+
+| Input | Type | Default | Purpose |
+| --- | --- | --- | --- |
+| `lint-gradle-scripts` | boolean | `true` | Runs `enforceGradleScriptRules` as its own step |
+
+The step, named `Lint Gradle scripts`, runs after Set up Gradle and before Build and test,
+in the working directory, with the flags Build and test uses:
+`./gradlew enforceGradleScriptRules --no-daemon --console=plain --warning-mode all --build-cache`.
+The gate's stamp is cached, so Build and test, which runs it again through `test`, finds it up to date.
+
+### Invariants
+
+- The gate applies `lint-gate.gradle` and `authored-files.gradle` itself, since its suite applies it alone.
+- `java-conventions.gradle` applies it, so `verifyConventionsWireEveryGate` holds it to `test` and `check`.
+- The rule script is on no classpath but CodeNarc's: nothing else compiles or loads it.
+- The ruleset holds no style rule. Style is the house gates' job, and a style rule here would fight them.
+- A repository that applies the conventions passes the day the gate lands:
+  the trial's 58 real scripts raised no finding the ruleset keeps, once `failOnUnreadableClasses` was fixed.
