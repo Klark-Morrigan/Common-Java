@@ -21,7 +21,8 @@
   - [1. A Gradle script whose return is split from its value fails the build](#1-a-gradle-script-whose-return-is-split-from-its-value-fails-the-build)
   - [2. A statement left holding only a value by a split line fails the build](#2-a-statement-left-holding-only-a-value-by-a-split-line-fails-the-build)
   - [3. A consumer allows one Gradle script rule in one file, with its reason](#3-a-consumer-allows-one-gradle-script-rule-in-one-file-with-its-reason)
-  - [4. Gradle CI runs the Gradle script rules as a step of its own before the build](#4-gradle-ci-runs-the-gradle-script-rules-as-a-step-of-its-own-before-the-build)
+  - [4. Common-Java's own build checks the conventions' Gradle scripts every consumer applies](#4-common-javas-own-build-checks-the-conventions-gradle-scripts-every-consumer-applies)
+  - [5. Gradle CI runs the Gradle script rules as a step of its own before the build](#5-gradle-ci-runs-the-gradle-script-rules-as-a-step-of-its-own-before-the-build)
 
 ## Problem
 
@@ -155,6 +156,19 @@ Kotlin build scripts (`.gradle.kts`) are out of scope: CodeNarc reads Groovy onl
 
 A consumer needs no declaration: every Gradle repository writes its scripts by hand.
 
+Common-Java's own build lives in `ci-smoke/`, so on its own the gate would read two scripts there,
+and never the conventions in `../gradle/` that every consumer applies.
+`ci-smoke/build.gradle` hands the gate that folder too:
+
+```groovy
+enforceGradleScriptRules {
+    includeScriptsUnder '../gradle'
+}
+```
+
+`includeScriptsUnder` takes a folder relative to the project directory and adds its `.gradle` files, read the same way.
+A finding there names its path as written: `../gradle/tasks/lint/class-file-scan.gradle:421`.
+
 ### The value-only statement rule
 
 `ValueOnlyStatement`, priority 2.
@@ -165,10 +179,15 @@ It flags an expression statement whose whole expression is one of:
 | A literal: a number, string or boolean | `ConstantExpression` |
 | A string with `${...}` in it | `GStringExpression` |
 | A signed value: `+ x`, `- x` | `UnaryPlusExpression`, `UnaryMinusExpression` |
-| A bare name | `VariableExpression` |
+| A bare name, outside a closure | `VariableExpression` |
 
 anywhere in a block but the block's last statement, which a closure returns.
 A signed number literal reaches the rule as a constant, since Groovy folds the sign into it.
+
+Inside a closure a bare name is Gradle's own DSL:
+`configurations {` with `shaded` and `bundled` on lines of their own declares two configurations by naming them.
+So the rule leaves a bare name in a closure alone.
+The splits it is for leave a literal or a signed value behind, which it still flags there.
 
 Its message: "A statement that is only a value does nothing: the line above may have ended the expression this line continues."
 
@@ -229,7 +248,7 @@ The gate's stamp is cached, so Build and test, which runs it again through `test
 | File | Change |
 | --- | --- |
 | [java-conventions.gradle](../../../gradle/java-conventions.gradle) | Applies the gate |
-| [ci-smoke/build.gradle](../../../ci-smoke/build.gradle) | `testGradle`'s scripts-under-test input takes `.groovy` files |
+| [ci-smoke/build.gradle](../../../ci-smoke/build.gradle) | `testGradle`'s scripts-under-test input takes `.groovy` files; the gate reads `../gradle` too |
 | [_ci-gradle.yml](../../../.github/workflows/_ci-gradle.yml) | The `lint-gradle-scripts` input and the `Lint Gradle scripts` step |
 | [README.md](../../../README.md) | The gate's row and section, its allowances, and the new CI input |
 | [lint-gate.gradle](../../../gradle/tasks/lint/lint-gate.gradle) | Read only: `installLintGate`, `failOnViolations`, `failOnViolationSections`, `failOnUnknownDeclarationKeys` |
@@ -369,9 +388,10 @@ one TestKit build running CodeNarc.
 **Test cases** (`EnforceGradleScriptRulesGateIntegrationTests`, two more new cases, expected cost 16 s):
 two TestKit builds running CodeNarc.
 
-- Given a block holding, before its last statement, a string, a GString, a bare name, `- x` and `+ 2`,
+- Given a method's block holding, before its last statement, a string, a GString, a bare name, `- x` and `+ 2`,
   when the gate runs, then it fails with one `ValueOnlyStatement` finding on each of those five lines.
-- Given `sort { -it.durationMillis }`, a sum whose `+` ends its first line, and a sum wrapped inside open parentheses,
+- Given `sort { -it.durationMillis }`, a sum whose `+` ends its first line, a sum wrapped inside open parentheses,
+  and `configurations {` holding `shaded` and `bundled` on lines of their own,
   when the gate runs, then it passes.
 
 ### 3. A consumer allows one Gradle script rule in one file, with its reason
@@ -428,7 +448,51 @@ and two refused while the build is configured, at about 5 s, since CodeNarc neve
   then it fails naming `'inFiles'` and the keys `allowRule` takes.
 - Given an allowance with no `reason`, when the build is configured, then it fails naming `reason`.
 
-### 4. Gradle CI runs the Gradle script rules as a step of its own before the build
+### 4. Common-Java's own build checks the conventions' Gradle scripts every consumer applies
+
+**Problem.**
+The gate reads the project's own folder, and Common-Java's project is `ci-smoke/`, which holds two scripts.
+The scripts that broke, as [What happened](#what-happened) shows, sit in `../gradle/`,
+so Common-Java's CI would never read them, and each consumer's would find them only once it applied them.
+
+**Solution.**
+
+- The gate gains the `includeScriptsUnder` declaration [What it reads](#what-it-reads) specifies.
+  It takes one folder relative to the project directory, refuses one that does not exist where it is written,
+  and adds the folder's `.gradle` files to the task's inputs, less the same excluded directory names.
+- `ci-smoke/build.gradle` declares `includeScriptsUnder '../gradle'`.
+- README.md: the Gradle script rules section shows `includeScriptsUnder` and says why Common-Java's own build declares it.
+
+```mermaid
+flowchart LR
+    smokeBuild[ci-smoke/build.gradle] -->|"includeScriptsUnder '../gradle'"| gateTask[enforceGradleScriptRules]
+    gateTask -->|reads| ownScripts["ci-smoke's own scripts"]
+    gateTask -->|reads| conventions["../gradle/**/*.gradle"]
+    gateTask --> verdict[Findings with paths as written]
+```
+
+**Verification** (`EnforceGradleScriptRulesGateIntegrationTests`, one new case, expected cost 8 s):
+one TestKit build running CodeNarc.
+The case drives a project in a `consumer` folder of its temporary directory,
+so `holdingText('../shared/release.gradle', ...)` writes beside it.
+
+- Given that project declaring `includeScriptsUnder '../shared'`,
+  and `../shared/release.gradle` holding the split `return` of step 1,
+  when `enforceGradleScriptRules` runs,
+  then the gate fails with one line opening `../shared/release.gradle:3: DeadCode -`.
+
+**Test cases** (`EnforceGradleScriptRulesGateIntegrationTests`, one more new case, expected cost 5 s):
+refused while the build is configured, so CodeNarc never runs.
+
+- Given `includeScriptsUnder '../missing'`, when the build is configured, then it fails naming `../missing`.
+
+**Test cases** (Common-Java's own `build` in `ci-smoke/`, integration, existing, expected cost about 5 s):
+one CodeNarc run over the conventions' scripts besides the two in `ci-smoke/`.
+
+- Given `ci-smoke/build.gradle` declaring `includeScriptsUnder '../gradle'`, when `build` runs,
+  then `enforceGradleScriptRules` passes; the verification above shows a folder declared this way is read.
+
+### 5. Gradle CI runs the Gradle script rules as a step of its own before the build
 
 **Problem.**
 In CI the gate runs only inside Build and test,

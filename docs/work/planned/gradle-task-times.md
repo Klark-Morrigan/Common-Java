@@ -78,6 +78,11 @@ Applied by `java-conventions.gradle`.
   Its `close()` writes the record when the build ends, on a configuration-cache hit as on a miss.
 - The service is registered once per build through `gradle.sharedServices.registerIfAbsent`,
   and subscribed through `BuildEventsListenerRegistry.onTaskCompletion`.
+  Applied by several projects of one build, the script registers and subscribes on its first application only,
+  so each task is recorded once.
+- The build's start is the earliest start among its task events.
+  It holds however late Gradle creates the service, and on a configuration-cache hit as on a miss,
+  since nothing is read while the build is configured.
   A script plugin cannot have the registry injected, so the script declares a small plugin class
   whose constructor takes it through `@Inject`, and applies that class.
   That injection inside an applied script is the plan's one untried part; the first step proves it.
@@ -87,7 +92,8 @@ Applied by `java-conventions.gradle`.
 ### The record
 
 One tab-separated file per build, under the root project's `build/reports/task-times/`,
-named for the build's start in UTC: `20261129T101530Z.tsv`.
+named for the build's start in UTC to the millisecond, so two builds in one second keep two records:
+`20261129T101530123Z.tsv`.
 The newest ten are kept; the writer deletes older ones.
 
 | Line | Fields |
@@ -126,8 +132,12 @@ Seconds  Outcome   Task
   139.8  executed  :test
 ```
 
+The wall time is the latest end minus the earliest start.
+
 With `taskTimesPrevious`, each group row and each task row gains the older record's seconds and the change.
+Rows run by the newest record's seconds, most first; a task only in the older record follows, by its older seconds.
 A task in one record and not the other shows a dash for the missing side.
+With one record only, the task prints it, says there is no earlier build to compare, and succeeds.
 With no record, the task says so and succeeds: a missing record is not a broken build.
 It is never up to date, since its whole question is the newest build.
 
@@ -137,14 +147,15 @@ A task belongs to the first group its name matches:
 
 | Group | Task name |
 | --- | --- |
+| `compile` | `compile*`, `process*Resources`, `classes`, `*Classes` |
 | `tests` | `test`, `test*` |
 | `gates` | `enforce*`, `verify*`, `checkstyle*`, `detekt*` |
 | `coverage` | `jacoco*`, `coverage` |
-| `compile` | `compile*`, `process*Resources`, `classes`, `*Classes` |
 | `packaging` | `jar`, `*Jar` |
 | `other` | everything else |
 
 The table is a named constant in the reader, so a new kind of task is one row.
+`compile` comes first so `testClasses`, which also matches `test*`, counts as the compiling it is.
 
 ### Invariants
 
@@ -193,9 +204,11 @@ writing the rows of [The record](#the-record) and not yet its first line.
 
 - `TaskTimesRecorder`, a build service implementing `OperationCompletionListener` and `AutoCloseable`,
   keeps one row per `TaskFinishEvent`: the task path, the outcome from the record's outcome table,
-  and the start and end in milliseconds since the build started.
-- It reads the build's start off the clock when Gradle creates it, not from a parameter:
-  a parameter is stored with a cached configuration, so a later build would replay the first one's start.
+  and the event's start and end.
+- `close()` takes the build's start as the earliest event start, as [The writer](#the-writer) says,
+  and writes each row's times in milliseconds since then.
+  It reads no start from a parameter: a parameter is stored with a cached configuration,
+  so a later build would replay the first one's start.
 - `close()` writes the rows in finish order to the root project's `build/reports/task-times/<start>.tsv`,
   and writes nothing when it kept no row.
 - `TaskTimesPlugin`, declared in the script, takes the registry through an `@Inject` constructor,
@@ -233,8 +246,8 @@ the suite runs nine builds of about 8 s each; two cases run two builds.
 
 - Given a project applying the writer and declaring a task `recordedWork` with one action,
   when an agent runs `gradlew recordedWork`,
-  then `build/reports/task-times/` holds one record named like `20261129T101530Z.tsv`,
-  whose one row reads `:recordedWork` and `executed`, with a start of at least 0 and an end no earlier than its start.
+  then `build/reports/task-times/` holds one record named like `20261129T101530123Z.tsv`,
+  whose one row reads `:recordedWork` and `executed`, with a start of 0 and an end no earlier than its start.
 
 **Test cases** (`RecordTaskTimesIntegrationTests.java`, integration, within the suite's 75 s):
 each case declares the tasks it runs, as the [cause-chain suite](../../../ci-smoke/src/test-gradle/tasks/diagnostics/cause-chain/CauseChainIntegrationTests.java) does,
@@ -296,7 +309,7 @@ The start is the one the file is named for, in ISO 8601 UTC.
 ```mermaid
 flowchart LR
     timesPlugin[TaskTimesPlugin] -->|"Gradle version, requested tasks"| timesRecorder[TaskTimesRecorder]
-    timesRecorder -->|"start from its own clock"| headerLine[The record's first line]
+    timesRecorder -->|"start from the earliest event"| headerLine[The record's first line]
     timesRecorder --> rows[The rows]
 ```
 
@@ -345,7 +358,7 @@ so a writer leaning on configuration-time state would write nothing, or a stale 
 
 **Solution.**
 The cases below, and whatever fix they ask for.
-Step 1 reads the build's start when the service is created, and step 3 stores only what the cache key covers,
+Step 1 takes the build's start from the task events, and step 3 stores only what the cache key covers,
 so no change is expected.
 A problem the cache reports on the first run fails the build, since Gradle fails on cache problems by default.
 
@@ -366,7 +379,7 @@ sequenceDiagram
 
 - Given `passingArguments("--configuration-cache")`, when an agent runs `gradlew recordedWork` twice,
   then the second run says it reused the configuration cache,
-  and the folder holds a second record whose row reads `:recordedWork` with a start of at least 0.
+  and the folder holds a second record whose row reads `:recordedWork` with a start of 0.
 
 **Test cases** (`RecordTaskTimesIntegrationTests.java`, integration, expected cost 16 s): two builds.
 
@@ -576,7 +589,7 @@ flowchart LR
 
 **Test cases** (`ReportTaskTimesIntegrationTests.java`, integration, expected cost 16 s): two builds.
 
-- Given `:testClasses`, which two groups match, when the report runs, then it counts under `tests`, the first of them.
+- Given `:testClasses`, which two groups match, when the report runs, then it counts under `compile`, the first of them.
 - Given `:sub:jar` and `:assemble`, when the report runs, then they count under `packaging` and `other`.
 
 ### 12. The task-times report compares the newest build with the one before
@@ -604,8 +617,13 @@ flowchart LR
   when an agent runs `gradlew reportTaskTimes -PtaskTimesPrevious=true`,
   then each group row and each task row shows the newer seconds, the older seconds and the change.
 
-**Test cases** (`ReportTaskTimesIntegrationTests.java`, integration, expected cost 24 s): three builds.
+**Test cases** (`ReportTaskTimesIntegrationTests.java`, integration, expected cost 40 s): five builds.
 
 - Given a task only in the newer record, when the comparison runs, then its older side shows a dash.
-- Given a task only in the older record, when the comparison runs, then its newer side shows a dash.
+- Given a task only in the older record, when the comparison runs,
+  then its newer side shows a dash and it follows every task of the newer record.
+- Given `:test` at 10.0 s newer and 2.0 s older, and `:jar` at 3.0 s newer and 30.0 s older,
+  when the comparison runs, then `:test` comes first: rows run by the newer seconds.
+- Given one record only, when the comparison runs,
+  then it prints that record, says there is no earlier build to compare, and succeeds.
 - Given two records and no `-PtaskTimesPrevious`, when the report runs, then its rows carry no older seconds.
