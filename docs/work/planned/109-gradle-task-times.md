@@ -1,5 +1,7 @@
 # Gradle Task Times
 
+Issue: [#109](https://github.com/Klark-Morrigan/Common-Java/issues/109)
+
 - [Problem](#problem)
 - [Solution approach](#solution-approach)
 - [Design](#design)
