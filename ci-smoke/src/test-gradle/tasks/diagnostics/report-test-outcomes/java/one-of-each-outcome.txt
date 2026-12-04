@@ -1,0 +1,23 @@
+import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+class SampleTests {
+
+    @Test
+    void passes() {
+        assertEquals(1, 1);
+    }
+
+    @Test
+    void fails() {
+        assertEquals(2, 1, "the sum");
+    }
+
+    @Disabled("skipped on purpose")
+    @Test
+    void isSkipped() {
+        assertEquals(1, 1);
+    }
+}

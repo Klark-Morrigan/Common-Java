@@ -104,6 +104,57 @@ class ReportTestOutcomesIntegrationTests {
                 .contains(expectedCause);
         }
 
+        // Gradle prints its own count only when a test fails, so a green run would otherwise say
+        // nothing about how many tests it ran.
+        @Test
+        void countsTheTestsOfAPassingRun(@TempDir Path projectDir) {
+
+            // ARRANGE
+            var expectedCount = "Tests: 1 total, 1 passed, 0 failed, 0 skipped";
+            var project = projectHolding(projectDir, "all-passing");
+
+            // ACT
+            var actualResult = project.runExpectingGateToPass();
+
+            // ASSERT
+            assertThat(actualResult.getOutput())
+                .contains(expectedCount);
+        }
+
+        @Test
+        void countsEachOutcomeOnItsOwn(@TempDir Path projectDir) {
+
+            // ARRANGE
+            var expectedCount = "Tests: 3 total, 1 passed, 1 failed, 1 skipped";
+            var project = projectHolding(projectDir, "one-of-each-outcome");
+
+            // ACT
+            var actualResult = project.runExpectingGateToFail();
+
+            // ASSERT
+            assertThat(actualResult.getOutput())
+                .contains(expectedCount);
+        }
+
+        // Last, so a reader or a tool that keeps only the tail of the log still has it.
+        @Test
+        void printsTheCountBelowTheFailures(@TempDir Path projectDir) {
+
+            // ARRANGE
+            var expectedDetails = "Failure details:";
+            var expectedCount = "Tests: 2 total";
+            var project = projectHolding(projectDir, "one-passing-one-failing");
+
+            // ACT
+            var actualResult = project.runExpectingGateToFail();
+
+            // ASSERT
+            var actualOutput = actualResult.getOutput();
+
+            assertThat(actualOutput.indexOf(expectedCount))
+                .isGreaterThan(actualOutput.indexOf(expectedDetails));
+        }
+
         // A run dying on its environment fails every test with one fault, so the traces stop at ten
         // and the rest are counted rather than printed.
         @Test

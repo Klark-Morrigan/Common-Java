@@ -1,5 +1,5 @@
 // The end-of-run report every Test task in a build prints: the slowest tests, then the failures
-// re-listed.
+// re-listed, then how many tests ran.
 //
 // A helper a task takes rather than a block each task copies: a task registered beside 'test' - a
 // TestKit tree, say - would otherwise print its failures only where they happened and re-list
@@ -8,6 +8,8 @@
 // The slowest tests make a creeping suite runtime visible instead of hiding it in the aggregate.
 // The failures are re-listed because the inline FAILED lines print where each test happens to run,
 // which on a suite of thousands leaves them scattered far above the point a log reader starts from.
+// The count is there because Gradle prints its own only when a test fails, so a green run never says
+// whether it ran the tests it was meant to.
 
 apply from: new File(buildscript.sourceFile.parentFile, 'cause-chain.gradle')
 
@@ -39,11 +41,18 @@ def describeFailure = { Throwable failure ->
 
     readCauseChain(failure).eachWithIndex { Throwable link, int depth ->
 
-        def header = depth == 0 ? link.toString() : 'Caused by: ' + link
         def frames = link.stackTrace
+        def header = depth == 0
+            ? link.toString()
+            : 'Caused by: ' + link
 
-        header.readLines().each { line -> lines << line }
-        frames.take(maxFramesPerThrowable).each { frame -> lines << '    at ' + frame }
+        header
+            .readLines()
+            .each { line -> lines << line }
+
+        frames
+            .take(maxFramesPerThrowable)
+            .each { frame -> lines << '    at ' + frame }
 
         if (frames.length > maxFramesPerThrowable) {
             lines << "    ... ${frames.length - maxFramesPerThrowable} more frames"
@@ -64,17 +73,23 @@ def recordTestOutcome = { TestDescriptor descriptor, TestResult result, List dur
 
     def testName = "${descriptor.className}.${descriptor.name}"
 
-    durations << [name: testName, durationMillis: result.endTime - result.startTime]
+    durations << [
+        name: testName,
+        durationMillis: result.endTime - result.startTime]
 
     if (result.resultType != TestResult.ResultType.FAILURE) {
         return
     }
 
-    def firstException = result.exceptions.isEmpty() ? null : result.exceptions.first()
+    def firstException = result.exceptions.isEmpty()
+        ? null
+        : result.exceptions.first()
 
     failures << [
         name: testName,
-        trace: firstException == null ? ['(no exception recorded)'] : describeFailure(firstException)]
+        trace: firstException == null
+            ? ['(no exception recorded)']
+            : describeFailure(firstException)]
 }
 
 def reportLongestTests = { List durations ->
@@ -88,8 +103,14 @@ def reportLongestTests = { List durations ->
     durations
         .sort { -it.durationMillis }
         .take(maxLongestTestsListed)
-        .eachWithIndex { entry, index ->
-            logger.lifecycle(String.format('%2d. %6d ms  %s', index + 1, entry.durationMillis, entry.name))
+        .eachWithIndex {
+            entry,
+            index ->
+                logger.lifecycle(String.format(
+                    '%2d. %6d ms  %s',
+                    index + 1,
+                    entry.durationMillis,
+                    entry.name))
         }
 }
 
@@ -100,10 +121,14 @@ def reportFailureDetails = { List failures ->
     logger.lifecycle('')
     logger.lifecycle('Failure details:')
 
-    failures.take(maxDetailedFailures).eachWithIndex { entry, index ->
-        reportNumberedTest(entry.name, index)
-        entry.trace.each { line -> logger.lifecycle('    ' + line) }
-    }
+    failures
+        .take(maxDetailedFailures)
+        .eachWithIndex {
+            entry,
+            index ->
+                reportNumberedTest(entry.name, index)
+                entry.trace.each { line -> logger.lifecycle('    ' + line) }
+        }
 
     def undetailed = failures.size() - maxDetailedFailures
 
@@ -121,10 +146,19 @@ def reportFailedTests = { List failures ->
     }
 
     logger.lifecycle("Failed tests (${failures.size()}):")
-
     failures.eachWithIndex { entry, index -> reportNumberedTest(entry.name, index) }
 
     reportFailureDetails(failures)
+}
+
+// Every outcome on its own, skipped included: a run that skips what it should have run looks green
+// otherwise.
+def reportTestCounts = { TestResult result ->
+
+    logger.lifecycle('')
+    logger.lifecycle(
+        "Tests: ${result.testCount} total, ${result.successfulTestCount} passed, " +
+        "${result.failedTestCount} failed, ${result.skippedTestCount} skipped")
 }
 
 ext.reportTestOutcomesOf = { Test testTask ->
@@ -153,9 +187,15 @@ ext.reportTestOutcomesOf = { Test testTask ->
             }
 
             reportLongestTests(recordedTestDurations)
-            // Last, so the failures sit directly above Gradle's own "there were failing tests"
+
+            // After the timings, so the failures sit near Gradle's own "there were failing tests"
             // message rather than behind the timings block.
+
             reportFailedTests(recordedTestFailures)
+            // Last of all: one line, so a reader or a tool that keeps only the tail of the log still
+            // has it.
+
+            reportTestCounts(result)
         }
     })
 }
