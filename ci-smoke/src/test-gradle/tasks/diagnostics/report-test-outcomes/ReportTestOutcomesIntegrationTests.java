@@ -1,8 +1,10 @@
+import org.gradle.testkit.runner.TaskOutcome;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -30,6 +32,10 @@ class ReportTestOutcomesIntegrationTests {
         + "test { useJUnitPlatform() }\n";
 
     private static final String REPORTED_TEST_TASK = "reportTestOutcomesOf(test)\n";
+    private static final String PASSING_COUNT = "Tests: 1 total, 1 passed, 0 failed, 0 skipped";
+
+    // Turns the build cache on for the project alone, without a command-line flag.
+    private static final String ENABLES_THE_BUILD_CACHE = "org.gradle.caching=true\n";
 
     private static GateProject projectHolding(Path projectDir, String suiteFixture) {
 
@@ -40,6 +46,28 @@ class ReportTestOutcomesIntegrationTests {
             .holdingFixture(
                 SUITE_PATH,
                 "java/" + suiteFixture);
+    }
+
+    // The passing suite with a constant unique to this run, so its compiled class - which is what the
+    // test task's cache key reads - cannot match one an earlier run left in the shared build cache.
+    // A comment would not do: it changes the source but not the class.
+    private static String readUniquePassingSuite() {
+
+        var uniqueConstant = "    static final String RUN_ID = \"" + UUID.randomUUID() + "\";\n\n";
+
+        return GateProject
+            .loadFixture("java/all-passing")
+            .replace("class SampleTests {\n", "class SampleTests {\n\n" + uniqueConstant);
+    }
+
+    private static GateProject cachingProjectHolding(Path projectDir, String suiteSource) {
+
+        return GateProject
+            .driving(GATE, projectDir)
+            .withBuildPreamble(JUNIT_PROJECT)
+            .configuringTheGate(REPORTED_TEST_TASK)
+            .holdingText(SUITE_PATH, suiteSource)
+            .holdingText("gradle.properties", ENABLES_THE_BUILD_CACHE);
     }
 
     @Nested
@@ -110,13 +138,65 @@ class ReportTestOutcomesIntegrationTests {
         void countsTheTestsOfAPassingRun(@TempDir Path projectDir) {
 
             // ARRANGE
-            var expectedCount = "Tests: 1 total, 1 passed, 0 failed, 0 skipped";
+            var expectedCount = PASSING_COUNT;
             var project = projectHolding(projectDir, "all-passing");
 
             // ACT
             var actualResult = project.runExpectingGateToPass();
 
             // ASSERT
+            assertThat(actualResult.getOutput())
+                .contains(expectedCount);
+        }
+
+        // An up-to-date test task runs no test, so the count is the one its last run stored.
+        @Test
+        void countsTheTestsOfAnUpToDateRun(@TempDir Path projectDir) {
+
+            // ARRANGE
+            var expectedOutcome = TaskOutcome.UP_TO_DATE;
+            var expectedCount = PASSING_COUNT;
+
+            projectHolding(projectDir, "all-passing")
+                .runExpectingGateToPass();
+
+            var project = projectHolding(projectDir, "all-passing");
+
+            // ACT
+            var actualResult = project.runExpectingSuccess();
+
+            // ASSERT
+            assertThat(actualResult.task(GATE.taskPath()).getOutcome())
+                .isEqualTo(expectedOutcome);
+
+            assertThat(actualResult.getOutput())
+                .contains(expectedCount);
+        }
+
+        // A fresh checkout gets the test task back from the build cache, and the count must come back
+        // with it.
+        @Test
+        void countsTheTestsOfARunFromTheBuildCache(@TempDir Path projectDir) {
+
+            // ARRANGE
+            var expectedOutcome = TaskOutcome.FROM_CACHE;
+            var expectedCount = PASSING_COUNT;
+            var uniqueSuite = readUniquePassingSuite();
+
+            cachingProjectHolding(projectDir, uniqueSuite)
+                .runExpectingGateToPass();
+
+            GateProject.deleteBuildDirectory(projectDir);
+
+            var project = cachingProjectHolding(projectDir, uniqueSuite);
+
+            // ACT
+            var actualResult = project.runExpectingSuccess();
+
+            // ASSERT
+            assertThat(actualResult.task(GATE.taskPath()).getOutcome())
+                .isEqualTo(expectedOutcome);
+
             assertThat(actualResult.getOutput())
                 .contains(expectedCount);
         }

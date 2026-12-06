@@ -10,6 +10,10 @@
 // which on a suite of thousands leaves them scattered far above the point a log reader starts from.
 // The count is there because Gradle prints its own only when a test fails, so a green run never says
 // whether it ran the tests it was meant to.
+//
+// The count is stored as an output of the test task and printed by a task of its own, rather than
+// printed when the run ends, so a build that runs no test still states it: an up-to-date test task
+// keeps its outputs, and one taken from the build cache gets them back.
 
 apply from: new File(buildscript.sourceFile.parentFile, 'cause-chain.gradle')
 
@@ -153,15 +157,54 @@ def reportFailedTests = { List failures ->
 
 // Every outcome on its own, skipped included: a run that skips what it should have run looks green
 // otherwise.
-def reportTestCounts = { TestResult result ->
+def writeTestCounts = { TestResult result, File countsFile ->
 
-    logger.lifecycle('')
-    logger.lifecycle(
+    countsFile.parentFile.mkdirs()
+    countsFile.text =
         "Tests: ${result.testCount} total, ${result.successfulTestCount} passed, " +
-        "${result.failedTestCount} failed, ${result.skippedTestCount} skipped")
+        "${result.failedTestCount} failed, ${result.skippedTestCount} skipped\n"
+}
+
+// Each reported test task with the file its count is stored in.
+def countedTestTasks = []
+
+// Prints the stored count of each reported test task this build scheduled, after all of them.
+//
+// One task for the build rather than one per test task: a test task is often configured lazily, and
+// Gradle refuses to register a task from inside another one's configuration.
+//
+// A finaliser runs whenever a task it follows is scheduled: after a run, after a failed one, and
+// when the test task is up to date or taken from the cache. It declares no outputs, so it is never
+// up to date itself. Each line names its task, since a build may run several.
+def reportTestCounts = tasks.register('reportTestCounts') {
+
+    description = 'Prints how many tests each test task ran, failed and skipped on its last run.'
+
+    doLast {
+
+        countedTestTasks
+            .findAll { gradle.taskGraph.hasTask(it.task) && it.countsFile.exists() }
+            .each { counted ->
+                logger.lifecycle('')
+                logger.lifecycle("${counted.countsFile.text.trim()} (${counted.task.path})")
+            }
+    }
 }
 
 ext.reportTestOutcomesOf = { Test testTask ->
+
+    // Under the build folder rather than among the XML results, which Gradle rewrites after the run
+    // ends - after the listener below has written this file.
+    def countsFile = layout.buildDirectory.file("test-counts/${testTask.name}.txt").get().asFile
+
+    // An output of the test task, so up-to-date checks and the build cache keep it with the results
+    // it counts.
+    testTask.outputs
+        .file(countsFile)
+        .withPropertyName('testCounts')
+
+    countedTestTasks << [task: testTask, countsFile: countsFile]
+    testTask.finalizedBy(reportTestCounts)
 
     // Forks may run in parallel, so the stores must be thread-safe.
     def recordedTestDurations = Collections.synchronizedList(new ArrayList())
@@ -192,10 +235,10 @@ ext.reportTestOutcomesOf = { Test testTask ->
             // message rather than behind the timings block.
 
             reportFailedTests(recordedTestFailures)
-            // Last of all: one line, so a reader or a tool that keeps only the tail of the log still
-            // has it.
 
-            reportTestCounts(result)
+            // Printed by the report task once the test task is done, so it lands last of all: one
+            // line, which a reader or a tool keeping only the tail of the log still has.
+            writeTestCounts(result, countsFile)
         }
     })
 }

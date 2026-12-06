@@ -7,6 +7,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -45,6 +46,8 @@ final class GateProject {
     private static final String JAVA_SAMPLE_NAME = "Sample.java";
     private static final String KOTLIN_SAMPLE_NAME = "Sample.kt";
 
+    private static final String BUILD_DIRECTORY = "build";
+
     private final GateUnderTest gate;
     private final Path projectDir;
 
@@ -80,6 +83,7 @@ final class GateProject {
      * repository's own trees.
      *
      * @param fixtureName the fixture's path under its suite folder, without the .txt
+     *
      * @return the fixture's text
      */
     static String loadFixture(String fixtureName) {
@@ -101,10 +105,30 @@ final class GateProject {
     }
 
     /**
+     * Deletes a project's build directory, as a fresh checkout has none, so the next run can only
+     * get a task's outputs back from the build cache.
+     *
+     * @param projectDir the directory the project was written into
+     */
+    static void deleteBuildDirectory(Path projectDir) {
+
+        try (var paths = Files.walk(projectDir.resolve(BUILD_DIRECTORY))) {
+
+            for (var path : paths.sorted(Comparator.reverseOrder()).toList()) {
+                Files.delete(path);
+            }
+
+        } catch (IOException ioException) {
+            throw new UncheckedIOException(ioException);
+        }
+    }
+
+    /**
      * The block a consuming build configures a gate in, one statement per line.
      *
      * @param extension  the gate's extension name, as the build calls it
      * @param statements the declarations inside the block, each a whole call
+     *
      * @return the block's text, ready for {@link #configuringTheGate}
      */
     static String buildConfigurationBlock(String extension, String... statements) {
@@ -226,6 +250,7 @@ final class GateProject {
      * reported.
      *
      * @param filePath the file, relative to the project root
+     *
      * @return its text
      */
     String readText(String filePath) {

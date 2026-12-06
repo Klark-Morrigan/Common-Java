@@ -96,9 +96,11 @@ first the names, then the same names under the same numbers, each with its stack
 Both blocks sit at the bottom of the log, where a reader starts.
 Traces stop after the first ten failures;
 the rest are in the task's HTML test report.
-Last comes one line of counts,
-such as `Tests: 3 total, 1 passed, 1 failed, 1 skipped`,
+Last, the `reportTestCounts` task prints one line of counts for each test task the build scheduled,
+such as `Tests: 3 total, 1 passed, 1 failed, 1 skipped (:test)`,
 since Gradle prints its own count only when a test fails.
+The count is an output of the test task,
+so a build where the tests are up to date, or come from the build cache, still prints its last run's count.
 
 A `Test` task registered beside `test`, such as a TestKit tree, asks for the same report:
 
