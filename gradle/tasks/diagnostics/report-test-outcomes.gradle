@@ -168,6 +168,15 @@ def writeTestCounts = { TestResult result, File countsFile ->
 // Each reported test task with the file its count is stored in.
 def countedTestTasks = []
 
+// The paths of the test tasks that ran tests in this build. A test task that is up to date, or taken
+// from the build cache, runs none, so its stored count is its last run's and is marked as such.
+// Held in memory, since this script is applied afresh for every build; test listeners may fire
+// from several threads.
+def testTasksRunThisBuild = Collections.synchronizedSet(new HashSet())
+
+// What the count line adds after a test task that ran no test this build.
+def notRunThisBuildMarker = ', not run this build: counts of its last run'
+
 // Prints the stored count of each reported test task this build scheduled, after all of them.
 //
 // One task for the build rather than one per test task: a test task is often configured lazily, and
@@ -185,8 +194,14 @@ def reportTestCounts = tasks.register('reportTestCounts') {
         countedTestTasks
             .findAll { gradle.taskGraph.hasTask(it.task) && it.countsFile.exists() }
             .each { counted ->
+
+                def taskPath = counted.task.path
+                def marker = taskPath in testTasksRunThisBuild
+                    ? ''
+                    : notRunThisBuildMarker
+
                 logger.lifecycle('')
-                logger.lifecycle("${counted.countsFile.text.trim()} (${counted.task.path})")
+                logger.lifecycle("${counted.countsFile.text.trim()} (${taskPath}${marker})")
             }
     }
 }
@@ -239,6 +254,7 @@ ext.reportTestOutcomesOf = { Test testTask ->
             // Printed by the report task once the test task is done, so it lands last of all: one
             // line, which a reader or a tool keeping only the tail of the log still has.
             writeTestCounts(result, countsFile)
+            testTasksRunThisBuild << testTask.path
         }
     })
 }

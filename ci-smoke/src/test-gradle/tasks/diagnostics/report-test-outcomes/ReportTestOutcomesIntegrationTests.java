@@ -34,6 +34,10 @@ class ReportTestOutcomesIntegrationTests {
     private static final String REPORTED_TEST_TASK = "reportTestOutcomesOf(test)\n";
     private static final String PASSING_COUNT = "Tests: 1 total, 1 passed, 0 failed, 0 skipped";
 
+    // How the count line names its task: bare after a run, and marked when the task ran no test.
+    private static final String TASK_THAT_RAN = " (:test)";
+    private static final String TASK_THAT_DID_NOT_RUN = " (:test, not run this build: counts of its last run)";
+
     // Turns the build cache on for the project alone, without a command-line flag.
     private static final String ENABLES_THE_BUILD_CACHE = "org.gradle.caching=true\n";
 
@@ -138,7 +142,7 @@ class ReportTestOutcomesIntegrationTests {
         void countsTheTestsOfAPassingRun(@TempDir Path projectDir) {
 
             // ARRANGE
-            var expectedCount = PASSING_COUNT;
+            var expectedCount = PASSING_COUNT + TASK_THAT_RAN;
             var project = projectHolding(projectDir, "all-passing");
 
             // ACT
@@ -149,13 +153,14 @@ class ReportTestOutcomesIntegrationTests {
                 .contains(expectedCount);
         }
 
-        // An up-to-date test task runs no test, so the count is the one its last run stored.
+        // An up-to-date test task runs no test, so the count is the one its last run stored, and the
+        // line says so rather than pass it off as this build's.
         @Test
         void countsTheTestsOfAnUpToDateRun(@TempDir Path projectDir) {
 
             // ARRANGE
             var expectedOutcome = TaskOutcome.UP_TO_DATE;
-            var expectedCount = PASSING_COUNT;
+            var expectedCount = PASSING_COUNT + TASK_THAT_DID_NOT_RUN;
 
             projectHolding(projectDir, "all-passing")
                 .runExpectingGateToPass();
@@ -180,7 +185,7 @@ class ReportTestOutcomesIntegrationTests {
 
             // ARRANGE
             var expectedOutcome = TaskOutcome.FROM_CACHE;
-            var expectedCount = PASSING_COUNT;
+            var expectedCount = PASSING_COUNT + TASK_THAT_DID_NOT_RUN;
             var uniqueSuite = readUniquePassingSuite();
 
             cachingProjectHolding(projectDir, uniqueSuite)
