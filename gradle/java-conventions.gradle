@@ -122,7 +122,9 @@ test {
     useJUnitPlatform()
     testLogging {
 
-        events 'passed', 'skipped', 'failed'
+        // Passing tests are left to the report's count line: a line for each one buries the
+        // failures of a large suite under hundreds of lines that say nothing went wrong.
+        events 'skipped', 'failed'
 
         // The per-test FAILED line is only useful with the assertion behind it,
         // and a truncated trace hides the frame inside the code under test.

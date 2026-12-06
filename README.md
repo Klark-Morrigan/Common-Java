@@ -88,6 +88,8 @@ Each configured project logs the Gradle version and the JVM it ran on.
 
 ### Test run report
 
+A failing or skipped test prints a line as it happens, a failing one with its full trace;
+a passing test prints none.
 Every test run ends with the ten slowest tests.
 A failing run then lists the failures twice:
 first the names, then the same names under the same numbers, each with its stack trace and full cause chain.
