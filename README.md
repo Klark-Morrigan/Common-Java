@@ -11,6 +11,7 @@ It is the generic tier that downstream projects build on.
   - [Test run report](#test-run-report)
   - [Checkstyle](#checkstyle)
 - [Lint gates](#lint-gates)
+  - [Code a project does not own](#code-a-project-does-not-own)
   - [Declarations and allowances](#declarations-and-allowances)
   - [Formatting gates](#formatting-gates) -
     `enforceCommentLineWidth`, `enforceNoTrailingWhitespace`, `enforceSingleBlankLines`
@@ -164,6 +165,22 @@ A gate is skipped as up to date while its inputs and rules are unchanged.
 The test trees are the directories under `src/` whose name says test at a word's start:
 `test`, `testFixtures`, and a tree a project adds, such as `integrationTest` or `test-gradle`.
 Checkstyle's magic-number suppression reads test code the same way.
+
+### Code a project does not own
+
+A project building code it does not own, such as a port of another author's project,
+switches the code checks off before applying the conventions:
+
+```groovy
+ext.shouldCheckCode = false
+```
+
+Restyling that code to pass them would bury the project's own changes in its diff against upstream.
+Every gate but `enforceDocLinksResolve` and `enforceNoForbiddenPhrases` goes off, and Checkstyle with them;
+those two read only Markdown, which is the project's own writing whoever wrote its code.
+[code-checks.gradle](gradle/tasks/lint/code-checks.gradle) applies the gates it switches,
+so a gate added there is switched with the rest.
+Left unset, it is `true`.
 
 ### Declarations and allowances
 
