@@ -82,8 +82,9 @@ def testGradle = tasks.register('testGradle', Test) {
     classpath = sourceSets.testGradle.runtimeClasspath
 
     useJUnitPlatform()
+    // Passing tests are left to the report's count line, as in the conventions' 'test'.
     testLogging {
-        events 'passed', 'skipped', 'failed'
+        events 'skipped', 'failed'
     }
 
     // Each case runs a whole Gradle build and waits on it, so the suites spread across forks. Half the

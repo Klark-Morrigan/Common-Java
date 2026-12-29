@@ -11,6 +11,7 @@ It is the generic tier that downstream projects build on.
   - [Test run report](#test-run-report)
   - [Checkstyle](#checkstyle)
 - [Lint gates](#lint-gates)
+  - [Code a project does not own](#code-a-project-does-not-own)
   - [Declarations and allowances](#declarations-and-allowances)
   - [Formatting gates](#formatting-gates) -
     `enforceCommentLineWidth`, `enforceNoTrailingWhitespace`, `enforceSingleBlankLines`
@@ -63,6 +64,7 @@ It is the generic tier that downstream projects build on.
 - `.githooks/pre-commit` - this repo's commit hook.
 - `scripts/` - local runners: shims to Common-Automation's engines,
   and `run-ci-gradle.sh`, the Gradle engine consumer repos call.
+- `docs/work/planned/` - plans for changes to this repo, one file each.
 
 ## Gradle conventions
 
@@ -87,12 +89,20 @@ Each configured project logs the Gradle version and the JVM it ran on.
 
 ### Test run report
 
+A failing or skipped test prints a line as it happens, a failing one with its full trace;
+a passing test prints none.
 Every test run ends with the ten slowest tests.
 A failing run then lists the failures twice:
 first the names, then the same names under the same numbers, each with its stack trace and full cause chain.
 Both blocks sit at the bottom of the log, where a reader starts.
 Traces stop after the first ten failures;
 the rest are in the task's HTML test report.
+Last, the `reportTestCounts` task prints one line of counts for each test task the build scheduled,
+such as `Tests: 3 total, 1 passed, 1 failed, 1 skipped (:test)`,
+since Gradle prints its own count only when a test fails.
+The count is an output of the test task,
+so a build where the tests are up to date, or come from the build cache, still prints its last run's count,
+marked `(:test, not run this build: counts of its last run)`.
 
 A `Test` task registered beside `test`, such as a TestKit tree, asks for the same report:
 
@@ -155,6 +165,22 @@ A gate is skipped as up to date while its inputs and rules are unchanged.
 The test trees are the directories under `src/` whose name says test at a word's start:
 `test`, `testFixtures`, and a tree a project adds, such as `integrationTest` or `test-gradle`.
 Checkstyle's magic-number suppression reads test code the same way.
+
+### Code a project does not own
+
+A project building code it does not own, such as a port of another author's project,
+switches the code checks off before applying the conventions:
+
+```groovy
+ext.shouldCheckCode = false
+```
+
+Restyling that code to pass them would bury the project's own changes in its diff against upstream.
+Every gate but `enforceDocLinksResolve` and `enforceNoForbiddenPhrases` goes off, and Checkstyle with them;
+those two read only Markdown, which is the project's own writing whoever wrote its code.
+[code-checks.gradle](gradle/tasks/lint/code-checks.gradle) applies the gates it switches,
+so a gate added there is switched with the rest.
+Left unset, it is `true`.
 
 ### Declarations and allowances
 

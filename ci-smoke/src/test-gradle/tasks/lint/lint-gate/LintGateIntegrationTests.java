@@ -3,12 +3,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.UUID;
-import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -33,7 +29,6 @@ class LintGateIntegrationTests {
 
     private static final String SAMPLE_PATH = GateProject.MAIN_JAVA_ROOT + "/Sample.java";
     private static final String STAMP_PATH = "build/lint/enforceNoTrailingWhitespace.stamp";
-    private static final String BUILD_DIRECTORY = "build";
 
     private static final String CLEAN_SOURCE = "class Sample {\n}\n";
     private static final String CLEAN_SOURCE_EDITED = "class Sample {\n    // edited\n}\n";
@@ -129,7 +124,7 @@ class LintGateIntegrationTests {
         // The stamp is the whole result, so a cached pass stands in for a scan of the same sources after a
         // clean build or a branch switch.
         @Test
-        void replaysAPassFromTheBuildCache(@TempDir Path projectDir) throws IOException {
+        void replaysAPassFromTheBuildCache(@TempDir Path projectDir) {
 
             // ARRANGE
             var expectedOutcome = TaskOutcome.FROM_CACHE;
@@ -144,7 +139,7 @@ class LintGateIntegrationTests {
                     ENABLES_THE_BUILD_CACHE)
                 .runExpectingGateToPass();
 
-            deleteBuildDirectory(projectDir);
+            GateProject.deleteBuildDirectory(projectDir);
 
             var project = project(projectDir, uniqueCleanSource);
 
@@ -194,15 +189,5 @@ class LintGateIntegrationTests {
             .driving(GATE, projectDir)
             .applyingTheJavaPlugin()
             .holdingText(SAMPLE_PATH, sampleSource);
-    }
-
-    private static void deleteBuildDirectory(Path projectDir) throws IOException {
-
-        try (Stream<Path> paths = Files.walk(projectDir.resolve(BUILD_DIRECTORY))) {
-
-            for (var path : paths.sorted(Comparator.reverseOrder()).toList()) {
-                Files.delete(path);
-            }
-        }
     }
 }
